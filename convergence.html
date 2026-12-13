@@ -1,0 +1,705 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Прогресс сближения — BOX 81 → BOX 04</title>
+  <style>
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      padding: 14px;
+      background: #18191c;
+      color: #e4e6eb;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      display: flex;
+      justify-content: center;
+    }
+    .app {
+      width: 100%;
+      max-width: 820px;
+    }
+    .top-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .top-label {
+      font-size: 13px;
+      font-weight: 700;
+      color: #9ca0a8;
+      margin-right: 4px;
+    }
+    button {
+      background: #25272d;
+      color: #d0d3da;
+      border: none;
+      border-radius: 6px;
+      padding: 7px 10px;
+      font-size: 13px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    button:active { opacity: 0.75; }
+    .btn-finale { background: #2b2530; color: #ff7597; }
+    .btn-restart { background: #2b2d33; color: #ff8533; margin-left: auto; }
+    .btn-pause { background: #2b2d33; color: #ffffff; }
+    canvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      background: #202227;
+      border-radius: 8px;
+    }
+    .controls {
+      margin-top: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .row-header {
+      display: flex;
+      justify-content: space-between;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .accent { color: #ff8533; }
+    input[type="range"] {
+      width: 100%;
+      accent-color: #ff6b00;
+      height: 24px;
+    }
+    #debugBox {
+      margin-top: 10px;
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: #2a181b;
+      color: #ff8a8a;
+      font-size: 12px;
+      display: none;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="top-bar">
+      <span class="top-label">Скорость:</span>
+      <button id="spd05" type="button">0.5x</button>
+      <button id="spd10" type="button">1.0x</button>
+      <button id="spd20" type="button">2.0x</button>
+      <button id="finaleBtn" class="btn-finale" type="button">Финал: 💋 Поцелуй</button>
+      <button id="pauseBtn" class="btn-pause" type="button">⏸ Пауза</button>
+      <button id="restartBtn" class="btn-restart" type="button">↻ Заново</button>
+    </div>
+
+    <canvas id="scene" width="820" height="410"></canvas>
+    <div id="debugBox"></div>
+
+    <div class="controls">
+      <div>
+        <div class="row-header">
+          <span>Прогресс сближения</span>
+          <span id="pctLabel">7 %</span>
+        </div>
+        <input id="progressSlider" type="range" min="0" max="100" step="0.1" value="7" />
+      </div>
+
+      <div>
+        <div class="row-header">
+          <span>Скорость бега</span>
+          <span id="speedLabel" class="accent">1.0x</span>
+        </div>
+        <input id="speedSlider" type="range" min="0.2" max="3.0" step="0.1" value="1.0" />
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const canvas = document.getElementById("scene");
+    const ctx = canvas ? canvas.getContext("2d") : null;
+    const debugBox = document.getElementById("debugBox");
+
+    function showError(msg) {
+      if (debugBox) {
+        debugBox.style.display = "block";
+        debugBox.textContent = "Ошибка: " + msg;
+      }
+      if (ctx) {
+        ctx.fillStyle = "#202227";
+        ctx.fillRect(0, 0, 820, 410);
+        ctx.fillStyle = "#ff6b6b";
+        ctx.font = "bold 16px sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("Ошибка: " + msg, 410, 205);
+      }
+    }
+
+    window.onerror = function (message, source, lineno) {
+      showError(message + " (строка " + lineno + ")");
+      return false;
+    };
+
+    const W = 820, H = 410, floorY = 305;
+    const startX = 140, meetX = 635;
+    const charScale = 1.45, carScale = 1.65;
+
+    let progress = 7.0;
+    let speedMultiplier = 1.0;
+    let stepPhase = 0.0;
+    let isRunning = true;
+    let finaleMode = "kiss";
+
+    function roundRectPath(x, y, w, h, r) {
+      const rad = Math.max(0, Math.min(r, w / 2, h / 2));
+      ctx.beginPath();
+      ctx.moveTo(x + rad, y);
+      ctx.lineTo(x + w - rad, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+      ctx.lineTo(x + w, y + h - rad);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+      ctx.lineTo(x + rad, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+      ctx.lineTo(x, y + rad);
+      ctx.quadraticCurveTo(x, y, x + rad, y);
+      ctx.closePath();
+    }
+
+    function limbPoint(jx, jy, len, ang) {
+      return [jx + len * Math.sin(ang), jy + len * Math.cos(ang)];
+    }
+
+    function seg(p1, p2, w, color) {
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.fillStyle = color;
+      ctx.lineWidth = w;
+      ctx.lineCap = "round";
+      ctx.beginPath();
+      ctx.moveTo(p1[0], p1[1]);
+      ctx.lineTo(p2[0], p2[1]);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(p1[0], p1[1], w / 2, 0, Math.PI * 2);
+      ctx.arc(p2[0], p2[1], w / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function joint(pt, r, color) {
+      ctx.save();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(pt[0], pt[1], r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawLogo(x, y, scale) {
+      const w = 24 * scale, h = 9 * scale;
+      ctx.save();
+      ctx.strokeStyle = "#ff6b00";
+      ctx.lineWidth = Math.max(1.5, 2.5 * scale);
+      ctx.beginPath();
+      ctx.ellipse(x, y, w, h, 0, Math.PI * 1.08, Math.PI * 1.92);
+      ctx.stroke();
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = Math.max(1, 1.8 * scale);
+      ctx.beginPath();
+      ctx.moveTo(x - 3 * scale, y + 1 * scale);
+      ctx.lineTo(x + 12 * scale, y - 3 * scale);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    function drawBox(x1, x2, title) {
+      ctx.fillStyle = "#262930";
+      ctx.strokeStyle = "#343842";
+      ctx.lineWidth = 1;
+      ctx.fillRect(x1, 42, x2 - x1, floorY - 42);
+      ctx.strokeRect(x1, 42, x2 - x1, floorY - 42);
+
+      ctx.strokeStyle = "#2c3039";
+      ctx.lineWidth = 6;
+      for (let gx = x1 + 28; gx < x2; gx += 36) {
+        ctx.beginPath();
+        ctx.moveTo(gx, 42);
+        ctx.lineTo(gx, floorY);
+        ctx.stroke();
+      }
+
+      const cx = (x1 + x2) / 2;
+      drawLogo(cx, 96, 1.2);
+      ctx.fillStyle = "#6d7482";
+      ctx.font = "bold 8px sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText("MCLAREN RACING", cx, 116);
+
+      ctx.fillStyle = "#151619";
+      ctx.fillRect(x1 - 4, 34, x2 - x1 + 8, 12);
+
+      ctx.strokeStyle = "#ff6b00";
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x1, 31);
+      ctx.lineTo(x2, 31);
+      ctx.stroke();
+
+      ctx.fillStyle = "#d4d7de";
+      ctx.font = "bold 10px sans-serif";
+      ctx.fillText(title, cx, 62);
+    }
+
+    function drawCar(x, y, facingRight) {
+      const d = facingRight ? 1 : -1;
+      const sc = carScale;
+      const cs = function (v) { return v * sc; };
+
+      ctx.fillStyle = "#101114";
+      ctx.beginPath();
+      ctx.ellipse(x, y + cs(1.5), cs(66), cs(3.5), 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const rearX = x - d * cs(54);
+      ctx.fillStyle = "#191b20";
+      ctx.strokeStyle = "#383c47";
+      ctx.lineWidth = 1;
+      ctx.fillRect(rearX - cs(8), y - cs(27), cs(16), cs(17));
+      ctx.strokeRect(rearX - cs(8), y - cs(27), cs(16), cs(17));
+
+      ctx.fillStyle = "#ff6b00";
+      ctx.beginPath();
+      ctx.moveTo(rearX - cs(11), y - cs(28));
+      ctx.lineTo(rearX + cs(9), y - cs(25));
+      ctx.lineTo(rearX + cs(7), y - cs(21));
+      ctx.lineTo(rearX - cs(9), y - cs(24));
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(x - d * cs(52), y - cs(14));
+      ctx.lineTo(x - d * cs(24), y - cs(18));
+      ctx.lineTo(x + d * cs(18), y - cs(16));
+      ctx.lineTo(x + d * cs(56), y - cs(10));
+      ctx.lineTo(x + d * cs(64), y - cs(7));
+      ctx.lineTo(x + d * cs(52), y - cs(4));
+      ctx.lineTo(x - d * cs(52), y - cs(5));
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = "#17191e";
+      ctx.fillRect(x - cs(52), y - cs(7), cs(104), cs(4));
+
+      ctx.fillStyle = "#22252c";
+      ctx.beginPath();
+      ctx.moveTo(x - d * cs(22), y - cs(16));
+      ctx.lineTo(x + d * cs(6), y - cs(15));
+      ctx.lineTo(x + d * cs(2), y - cs(8));
+      ctx.lineTo(x - d * cs(24), y - cs(9));
+      ctx.closePath();
+      ctx.fill();
+
+      const airX = x - d * cs(8);
+      ctx.fillStyle = "#17191e";
+      ctx.beginPath();
+      ctx.moveTo(airX - d * cs(7), y - cs(16));
+      ctx.lineTo(airX + d * cs(4), y - cs(24));
+      ctx.lineTo(airX + d * cs(8), y - cs(16));
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.strokeStyle = "#15171c";
+      ctx.lineWidth = Math.max(2, 2.5 * sc);
+      ctx.beginPath();
+      ctx.arc(x + d * cs(10), y - cs(16), cs(11), Math.PI, 0);
+      ctx.stroke();
+
+      const frontX = x + d * cs(58);
+      ctx.fillStyle = "#1c1f26";
+      ctx.beginPath();
+      ctx.moveTo(frontX - d * cs(6), y - cs(8));
+      ctx.lineTo(frontX + d * cs(10), y - cs(5));
+      ctx.lineTo(frontX + d * cs(8), y - cs(2));
+      ctx.lineTo(frontX - d * cs(8), y - cs(4));
+      ctx.closePath();
+      ctx.fill();
+
+      drawLogo(x - d * cs(10), y - cs(12), 0.42 * sc);
+
+      const wheelXs = [x - d * cs(38), x + d * cs(36)];
+      for (let k = 0; k < wheelXs.length; k++) {
+        const wx = wheelXs[k];
+        const rOuter = cs(11.5), rRim = cs(6.2);
+        const cyW = y - rOuter + cs(1);
+        ctx.fillStyle = "#14161a";
+        ctx.strokeStyle = "#2b2f38";
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(wx, cyW, rOuter, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#23262e";
+        ctx.strokeStyle = "#ff6b00";
+        ctx.lineWidth = Math.max(1, 1.5 * sc);
+        ctx.beginPath();
+        ctx.arc(wx, cyW, rRim, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        ctx.fillStyle = "#d0d4dc";
+        ctx.beginPath();
+        ctx.arc(wx, cyW, cs(2.2), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      const stackX = x - d * cs(78);
+      for (let i = 0; i < 3; i++) {
+        const sy = y - i * cs(7);
+        ctx.fillStyle = "#181a1f";
+        ctx.strokeStyle = "#343842";
+        ctx.lineWidth = 1;
+        ctx.fillRect(stackX - cs(8), sy - cs(7), cs(16), cs(7));
+        ctx.strokeRect(stackX - cs(8), sy - cs(7), cs(16), cs(7));
+        ctx.strokeStyle = "#ff6b00";
+        ctx.lineWidth = Math.max(1, 1.2 * sc);
+        ctx.beginPath();
+        ctx.moveTo(stackX - cs(6), sy - cs(3.5));
+        ctx.lineTo(stackX + cs(6), sy - cs(3.5));
+        ctx.stroke();
+      }
+    }
+
+    function drawHead(neckX, neckY, facing, hairColor, closedEyes, kissing, sc) {
+      const skinColor = "#f0b892";
+      seg([neckX, neckY + 2 * sc], [neckX, neckY - 3 * sc], 6.5 * sc, skinColor);
+      const hx = neckX + facing * 1.5 * sc;
+      const hy = neckY - 12.5 * sc;
+      const rx = 9.5 * sc, ry = 11.0 * sc;
+
+      ctx.fillStyle = hairColor;
+      ctx.beginPath();
+      ctx.ellipse(hx - 0.2 * sc, hy - 0.5 * sc, rx + 1.4 * sc, ry + 0.5 * sc, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = skinColor;
+      ctx.beginPath();
+      ctx.ellipse(hx, hy + 0.75 * sc, rx, ry - 0.75 * sc, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = hairColor;
+      ctx.beginPath();
+      ctx.arc(hx, hy - 0.2 * sc, rx + 1.5 * sc, Math.PI, 0);
+      ctx.fill();
+
+      const ex = hx + facing * 4.2 * sc;
+      const ey = hy - 1.0 * sc;
+      ctx.strokeStyle = hairColor;
+      ctx.lineWidth = Math.max(1, 1.8 * sc);
+      ctx.beginPath();
+      ctx.moveTo(ex - 2.6 * sc, ey - 3.6 * sc);
+      ctx.lineTo(ex + 2.6 * sc, ey - 3.6 * sc);
+      ctx.stroke();
+
+      if (closedEyes) {
+        ctx.strokeStyle = "#1d1f24";
+        ctx.lineWidth = Math.max(2, 1.9 * sc);
+        ctx.beginPath();
+        ctx.moveTo(ex - 2.5 * sc, ey);
+        ctx.lineTo(ex + 2.5 * sc, ey);
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = "#1d1f24";
+        ctx.beginPath();
+        ctx.arc(ex, ey, 2.2 * sc, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = "#ffffff";
+        ctx.beginPath();
+        ctx.arc(ex + 0.9 * sc, ey - 0.9 * sc, 0.5 * sc, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      ctx.strokeStyle = "#c98b65";
+      ctx.lineWidth = Math.max(1, 1.8 * sc);
+      ctx.beginPath();
+      ctx.moveTo(hx + facing * 7.5 * sc, hy + 0.5 * sc);
+      ctx.lineTo(hx + facing * 9.5 * sc, hy + 2.5 * sc);
+      ctx.stroke();
+
+      const mx = hx + facing * 5.0 * sc;
+      const my = hy + 6.0 * sc;
+      if (kissing) {
+        ctx.fillStyle = "#ff4d6d";
+        ctx.beginPath();
+        ctx.ellipse(mx, my, 2.3 * sc, 1.8 * sc, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = "#8f523a";
+        ctx.lineWidth = Math.max(1, 1.7 * sc);
+        ctx.beginPath();
+        ctx.moveTo(mx - 2.5 * sc, my);
+        ctx.lineTo(mx + 2.5 * sc, my);
+        ctx.stroke();
+      }
+    }
+
+    function drawRunner(x, y, phase, isMoving, suitColor) {
+      const sc = charScale;
+      const bob = isMoving ? -Math.abs(Math.sin(phase)) * 5.0 * sc : 0.0;
+      const lean = isMoving ? 0.20 : 0.02;
+
+      const hip = [x, y - 37.0 * sc + bob];
+      const shoulder = [hip[0] + 25.0 * sc * Math.sin(lean), hip[1] - 25.0 * sc * Math.cos(lean)];
+
+      ctx.fillStyle = "#101114";
+      ctx.beginPath();
+      ctx.ellipse(x, y + 1.5, 18 * sc, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const rHip = isMoving ? 0.75 * Math.sin(phase) + lean * 0.5 : 0.05;
+      const lHip = isMoving ? 0.75 * Math.sin(phase + Math.PI) + lean * 0.5 : -0.05;
+      const rKnee = isMoving ? 1.0 * (0.5 - 0.5 * Math.cos(phase)) + 0.35 : 0.02;
+      const lKnee = isMoving ? 1.0 * (0.5 - 0.5 * Math.cos(phase + Math.PI)) + 0.35 : 0.02;
+
+      const lk = limbPoint(hip[0], hip[1], 17.5 * sc, lHip);
+      const la = limbPoint(lk[0], lk[1], 17.5 * sc, lHip - Math.max(0.06, lKnee));
+      seg(hip, lk, 8.2 * sc, "#1c1f26");
+      seg(lk, la, 6.6 * sc, "#1c1f26");
+      seg(la, [la[0] + 10 * sc, la[1] + 1.5 * sc], 5.2 * sc, suitColor);
+
+      seg(hip, shoulder, 13.0 * sc, "#181a20");
+      joint(hip, 6.2 * sc, "#181a20");
+      joint(shoulder, 6.4 * sc, "#181a20");
+      seg([shoulder[0] + 3 * sc, shoulder[1] + 3 * sc], [hip[0] + 3 * sc, hip[1] - 2 * sc], 2.2 * sc, suitColor);
+
+      drawHead(shoulder[0], shoulder[1] - 4.5 * sc, 1, "#2a1c15", false, false, sc);
+
+      const armAng = isMoving ? -0.65 * Math.sin(phase) + lean : 0.06;
+      const el = limbPoint(shoulder[0], shoulder[1], 13.5 * sc, armAng);
+      const wr = limbPoint(el[0], el[1], 12.0 * sc, armAng + 0.65);
+      seg(shoulder, el, 6.2 * sc, "#181a20");
+      seg(el, wr, 5.2 * sc, "#f0b892");
+
+      const rk = limbPoint(hip[0], hip[1], 17.5 * sc, rHip);
+      const ra = limbPoint(rk[0], rk[1], 17.5 * sc, rHip - Math.max(0.06, rKnee));
+      seg(hip, rk, 8.6 * sc, "#181a20");
+      joint(rk, 4.4 * sc, "#181a20");
+      seg(rk, ra, 6.8 * sc, "#181a20");
+      seg([hip[0] + 2.2 * sc, hip[1]], [rk[0] + 2.2 * sc, rk[1]], 2.2 * sc, suitColor);
+      seg([rk[0] + 2.2 * sc, rk[1]], [ra[0] + 2.2 * sc, ra[1]], 2.0 * sc, suitColor);
+      seg(ra, [ra[0] + 10.5 * sc, ra[1] + 1.5 * sc], 5.4 * sc, suitColor);
+    }
+
+    function drawWaitingLando(x, y, runnerX, suitColor) {
+      const sc = charScale;
+      ctx.fillStyle = "#101114";
+      ctx.beginPath();
+      ctx.ellipse(x, y + 1.5, 18 * sc, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const hip = [x, y - 37.0 * sc];
+      const shoulder = [x, y - 62.0 * sc];
+      const facing = runnerX <= x ? -1 : 1;
+
+      const legs = [[-4.2 * sc, true], [4.2 * sc, false]];
+      for (let i = 0; i < legs.length; i++) {
+        const ox = legs[i][0], stripe = legs[i][1];
+        const hPt = [hip[0] + ox, hip[1]];
+        const aPt = [x + ox, y - 2.0 * sc];
+        seg(hPt, aPt, 8.0 * sc, suitColor);
+        if (stripe) {
+          seg([hPt[0] - 1.5 * sc, hPt[1] + 2 * sc], [aPt[0] - 1.5 * sc, aPt[1] - 4 * sc], 2.0 * sc, "#1c1f26");
+        }
+        seg(aPt, [aPt[0] + facing * 10 * sc, aPt[1]], 5.2 * sc, "#1c1f26");
+      }
+
+      seg(hip, shoulder, 13.5 * sc, suitColor);
+      joint(hip, 6.4 * sc, suitColor);
+      joint(shoulder, 6.6 * sc, suitColor);
+
+      const capeX = x - facing * 8.5 * sc;
+      ctx.fillStyle = suitColor;
+      ctx.strokeStyle = "#d94511";
+      ctx.lineWidth = 1;
+      roundRectPath(capeX - 5.5 * sc, shoulder[1] + 1 * sc, 11 * sc, 20 * sc, 4 * sc);
+      ctx.fill();
+      ctx.stroke();
+
+      drawHead(shoulder[0], shoulder[1] - 4.5 * sc, facing, "#3d291e", false, false, sc);
+      seg(shoulder, [x + facing * 2.5 * sc, y - 35.0 * sc], 5.6 * sc, "#f0b892");
+    }
+
+    function drawFinaleCouple(centerX, y, suitColor) {
+      const sc = charScale;
+      ctx.fillStyle = "#101114";
+      ctx.beginPath();
+      ctx.ellipse(centerX, y + 1.5, 32 * sc, 3.5, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      const isKiss = finaleMode === "kiss";
+      const dx = (isKiss ? 7.5 : 9.5) * sc;
+      const oscarX = centerX - dx;
+      const landoX = centerX + dx;
+
+      seg([oscarX, y - 37 * sc], [oscarX - 3 * sc, y - 2 * sc], 8.0 * sc, "#181a20");
+      seg([oscarX, y - 37 * sc], [oscarX + 4 * sc, y - 2 * sc], 8.0 * sc, "#181a20");
+      seg([landoX, y - 37 * sc], [landoX - 4 * sc, y - 2 * sc], 8.0 * sc, suitColor);
+      seg([landoX, y - 37 * sc], [landoX + 3 * sc, y - 2 * sc], 8.0 * sc, suitColor);
+
+      const oSh = [oscarX + 2 * sc, y - 62 * sc];
+      const lSh = [landoX - 2 * sc, y - 62 * sc];
+      seg([oscarX, y - 37 * sc], oSh, 13.0 * sc, "#181a20");
+      seg([landoX, y - 37 * sc], lSh, 13.0 * sc, suitColor);
+
+      const reachY = y - (isKiss ? 47 : 51) * sc;
+      seg(oSh, [centerX + 4 * sc, reachY], 5.6 * sc, "#181a20");
+      seg(lSh, [centerX - 4 * sc, reachY], 5.6 * sc, suitColor);
+
+      const headDx = (isKiss ? 5.0 : 7.5) * sc;
+      drawHead(centerX - headDx, y - 66.5 * sc, 1, "#2a1c15", true, isKiss, sc);
+      drawHead(centerX + headDx, y - 66.5 * sc, -1, "#3d291e", true, isKiss, sc);
+    }
+
+    function drawBadge(x, y, text) {
+      ctx.font = "bold 10px sans-serif";
+      const w = ctx.measureText(text).width + 24;
+      const h = 20;
+      ctx.fillStyle = "#121316";
+      ctx.strokeStyle = "#2f323b";
+      ctx.lineWidth = 1;
+      roundRectPath(x - w / 2, y - h / 2, w, h, 7);
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = "#ffffff";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, x, y);
+    }
+
+    function drawHeart(x, y) {
+      ctx.fillStyle = "#ff3b5c";
+      ctx.beginPath();
+      ctx.moveTo(x, y + 18);
+      ctx.lineTo(x - 18, y);
+      ctx.lineTo(x - 9, y - 11);
+      ctx.lineTo(x, y - 3);
+      ctx.lineTo(x + 9, y - 11);
+      ctx.lineTo(x + 18, y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    function render() {
+      if (!ctx) return;
+      try {
+        ctx.fillStyle = "#202227";
+        ctx.fillRect(0, 0, W, H);
+
+        drawBox(45, 395, "BOX 81");
+        drawBox(425, 775, "BOX 04");
+
+        ctx.fillStyle = "#1b1d22";
+        ctx.fillRect(0, floorY, W, H - floorY);
+        ctx.strokeStyle = "#383c47";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, floorY);
+        ctx.lineTo(W, floorY);
+        ctx.stroke();
+
+        drawCar(195, floorY, true);
+        drawCar(555, floorY, false);
+
+        const ratio = Math.max(0, Math.min(1, progress / 100));
+        const runnerX = startX + (meetX - startX) * ratio;
+        const landoX = meetX + 34;
+
+        if (progress >= 99.9) {
+          const coupleX = (runnerX + landoX) / 2;
+          drawFinaleCouple(coupleX, floorY, "#ff6b00");
+          drawHeart(coupleX, floorY - 134);
+          drawBadge(coupleX - 42, floorY + 26, "Оскар · 81");
+          drawBadge(coupleX + 44, floorY + 26, "Ландо · 04");
+        } else {
+          drawWaitingLando(landoX, floorY, runnerX, "#ff6b00");
+          drawBadge(landoX, floorY + 26, "Ландо · 04");
+
+          const moving = isRunning && progress < 100;
+          drawRunner(runnerX, floorY, stepPhase, moving, "#ff6b00");
+          const badgeX = Math.max(100, Math.min(W - 185, runnerX));
+          drawBadge(badgeX, floorY + 26, "Оскар · 81");
+        }
+
+        const pctEl = document.getElementById("pctLabel");
+        const spdEl = document.getElementById("speedLabel");
+        if (pctEl) pctEl.textContent = Math.round(progress) + " %";
+        if (spdEl) spdEl.textContent = speedMultiplier.toFixed(1) + "x";
+      } catch (err) {
+        showError(err && err.message ? err.message : String(err));
+      }
+    }
+
+    const progressSlider = document.getElementById("progressSlider");
+    const speedSlider = document.getElementById("speedSlider");
+    const finaleBtn = document.getElementById("finaleBtn");
+    const pauseBtn = document.getElementById("pauseBtn");
+    const restartBtn = document.getElementById("restartBtn");
+
+    function setSpeed(val) {
+      speedMultiplier = val;
+      if (speedSlider) speedSlider.value = val;
+      render();
+    }
+
+    document.getElementById("spd05").addEventListener("click", function () { setSpeed(0.5); });
+    document.getElementById("spd10").addEventListener("click", function () { setSpeed(1.0); });
+    document.getElementById("spd20").addEventListener("click", function () { setSpeed(2.0); });
+
+    finaleBtn.addEventListener("click", function () {
+      finaleMode = finaleMode === "kiss" ? "hug" : "kiss";
+      finaleBtn.textContent = finaleMode === "kiss" ? "Финал: 💋 Поцелуй" : "Финал: 🤗 Объятия";
+      render();
+    });
+
+    pauseBtn.addEventListener("click", function () {
+      isRunning = !isRunning;
+      pauseBtn.textContent = isRunning ? "⏸ Пауза" : "▶ Старт";
+      render();
+    });
+
+    restartBtn.addEventListener("click", function () {
+      progress = 7.0;
+      stepPhase = 0.0;
+      isRunning = true;
+      if (progressSlider) progressSlider.value = progress;
+      pauseBtn.textContent = "⏸ Пауза";
+      render();
+    });
+
+    progressSlider.addEventListener("input", function () {
+      progress = parseFloat(progressSlider.value);
+      render();
+    });
+
+    speedSlider.addEventListener("input", function () {
+      speedMultiplier = parseFloat(speedSlider.value);
+      render();
+    });
+
+    render();
+    setInterval(function () {
+      if (isRunning && progress < 100) {
+        const baseStep = 0.25 + (progress / 100) * 0.45;
+        progress = Math.min(100, progress + baseStep * speedMultiplier);
+        stepPhase += 0.32 * speedMultiplier;
+        if (progressSlider) progressSlider.value = progress;
+        render();
+      }
+    }, 25);
+  </script>
+</body>
+</html>
